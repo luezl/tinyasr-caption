@@ -54,6 +54,16 @@ class MtTranslator:
         pass
 
 
+def _log(msg):
+    try:
+        from pathlib import Path
+        p = Path(__file__).resolve().parent.parent / "app.log"
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + str(msg) + "\n")
+    except Exception:
+        pass
+
+
 def _free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -100,19 +110,21 @@ class PlamoTranslator:
             "--alias", "plamo",
             "-t", str(self.threads),
         ]
+        _log("starting llama-server: threads=%d ctx=%d port=%d" % (self.threads, self.ctx, self.port))
         self.proc = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=flags,
         )
-        deadline = time.time() + 120
+        deadline = time.time() + 60
         while time.time() < deadline:
             if self.proc.poll() is not None:
                 raise RuntimeError("llama-server exited with code %s" % self.proc.returncode)
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2) as resp:
                     if resp.status == 200:
+                        _log("llama-server ready after %.1fs" % (time.time() - (deadline - 60)))
                         return
             except Exception:
                 time.sleep(0.3)
@@ -148,7 +160,9 @@ class PlamoTranslator:
         )
         with urllib.request.urlopen(req, timeout=120) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return polish(data.get("content", ""))
+        out = polish(data.get("content", ""))
+        _log(f"plamo {data.get('timings', {}).get('predicted_per_second', 0):.1f} tok/s | {text[:24]} -> {out[:24]}")
+        return out
 
     def close(self):
         proc, self.proc = self.proc, None
@@ -175,5 +189,8 @@ def create_translator(threads=None):
                 glossary=load_glossary(config.GLOSSARY),
             )
         except Exception as exc:
+            _log("PLaMo translator failed to start, falling back to opus-mt: %s" % exc)
             print("PLaMo translator failed to start, falling back to opus-mt:", exc, file=sys.stderr)
+    else:
+        _log("PLaMo model missing: %s / %s" % (config.PLAMO_GGUF, config.LLAMA_SERVER))
     return MtTranslator(config.MT_JA_ZH, threads=threads)
