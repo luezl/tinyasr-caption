@@ -15,11 +15,6 @@ ASR_MODELS = {
 
 MT_JA_ZH = MODELS / "mt-ja-zh"
 
-# 本地 LLM 翻译（PLaMo 3 Translate 0.8B，经 llama-server 提供服务）
-PLAMO_GGUF = MODELS / "plamo-0.8b" / "plamo-3-translate-0.8b-Q4_K_M.gguf"
-LLAMA_SERVER = ROOT / "runtime" / "llama" / "llama-server.exe"
-GLOSSARY = ROOT / "glossary.txt"
-
 SR = 16000
 
 LANG_LABEL = {"zh": "中文", "ja": "日本語", "en": "English"}
