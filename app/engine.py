@@ -399,7 +399,6 @@ class CaptionEngine:
 
     def _on_partial(self, view, lang, src):
         now = time.monotonic()
-        frozen = []
         with view.lock:
             view.last_activity = now
             rest = src
@@ -410,23 +409,12 @@ class CaptionEngine:
                 else:
                     view.frozen_text = ""
                     rest = src
-            while True:
-                cut = self._split_point(rest)
-                if cut is None or cut <= 0 or cut > len(rest):
-                    break
-                head = rest[:cut].strip()
-                rest = rest[cut:].strip()
-                if head:
-                    if CaptionEngine._has_text(head):
-                        seg = Segment(head, tentative=True)
-                        view.tentative.append(seg)
-                        frozen.append(seg)
-                    view.frozen_text += head
-            if frozen or rest != view.live_src:
+                    for seg in view.tentative:
+                        seg.active = False
+                    view.tentative = []
+            if rest != view.live_src:
                 view.live_src = rest
                 view.touch()
-        for seg in frozen:
-            self.mt_queue.put(("seg", view, seg, lang, 2))
 
     def _on_commit(self, view, lang, src):
         with view.lock:
@@ -450,21 +438,41 @@ class CaptionEngine:
                 if has_any and quiet:
                     self._publish_turn(view)
 
+    def _split_long(self, text):
+        parts = []
+        rest = text.strip()
+        while rest:
+            if len(rest) <= config.MAX_SEGMENT_CHARS:
+                parts.append(rest)
+                break
+            cut = self._split_point(rest)
+            if cut is None or cut <= 0 or cut > len(rest):
+                cut = config.MAX_SEGMENT_CHARS
+            head, rest = rest[:cut].strip(), rest[cut:].strip()
+            if head:
+                parts.append(head)
+        return parts
+
     def _publish_turn(self, view):
         lang = view.lang
-        new_seg = None
+        new_segs = []
         with view.lock:
             live_text = view.live_src.strip()
             if live_text and CaptionEngine._has_text(live_text):
-                seg = Segment(live_text, tentative=True)
-                view.tentative.append(seg)
-                view.frozen_text += live_text
                 view.live_src = ""
-                new_seg = seg
+                view.live_tgt = ""
+                view.live_tgt_src = ""
+                for part in self._split_long(live_text):
+                    seg = Segment(part, tentative=True)
+                    view.tentative.append(seg)
+                    view.frozen_text += part
+                    new_segs.append(seg)
                 view.touch()
             elif view.live_src:
                 view.live_src = ""
-            if new_seg is None and view.tentative and all(s.state != "pending" for s in view.tentative):
+                view.live_tgt = ""
+                view.live_tgt_src = ""
+            if not new_segs and view.tentative and all(s.state != "pending" for s in view.tentative):
                 src = "".join(s.src for s in view.tentative)
                 tgt = "".join(s.tgt for s in view.tentative)
                 view.tentative = []
@@ -477,8 +485,8 @@ class CaptionEngine:
                 if len(view.final) > 100:
                     del view.final[:-100]
                 view.touch()
-        if new_seg is not None:
-            self.mt_queue.put(("seg", view, new_seg, lang, 2))
+        for seg in new_segs:
+            self.mt_queue.put(("seg", view, seg, lang, 2))
 
     def _finalize(self, view, lang):
         seg = None
