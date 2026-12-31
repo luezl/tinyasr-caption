@@ -21,9 +21,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-where tar >nul 2>nul
+where curl.exe >nul 2>nul
 if errorlevel 1 (
-  echo [ERROR] tar not found ^(built into Windows 10 1803+^).
+  echo [ERROR] curl.exe not found ^(built into Windows 10 1803+^).
   pause
   exit /b 1
 )
@@ -54,13 +54,11 @@ rem ---------- 2. ASR files ----------
 if not exist "%MODELS%" mkdir "%MODELS%"
 if exist "%MODELS%\tinyasr.dll" if exist "%MODELS%\ja.tzf" if exist "%MODELS%\zh.tzf" if exist "%MODELS%\silero_vad.onnx" goto :models_ok
 echo [2/4] downloading ASR files ^(tinyasr.dll + ja/zh/VAD models^) ...
-if not exist "%MODELS%\tinyasr.dll" (
-  curl.exe -fL --retry 3 -o "%MODELS%\tinyasr.dll" "%RAW_VENDOR%/tinyasr.dll"
-)
+if not exist "%MODELS%\tinyasr.dll" call :download "%RAW_VENDOR%/tinyasr.dll" "%MODELS%\tinyasr.dll"
 for %%F in (ja.tzf zh.tzf silero_vad.onnx) do (
   if not exist "%MODELS%\%%F" (
-    curl.exe -fL --retry 3 -o "%MODELS%\%%F.gz" "%RAW_TINYASR%/%%F.gz"
-    if exist "%MODELS%\%%F.gz" tar -xzf "%MODELS%\%%F.gz" -C "%MODELS%"
+    call :download "%RAW_TINYASR%/%%F.gz" "%MODELS%\%%F.gz"
+    if exist "%MODELS%\%%F.gz" call :gunzip "%MODELS%\%%F.gz" "%MODELS%\%%F"
     if exist "%MODELS%\%%F.gz" del /q "%MODELS%\%%F.gz"
   )
 )
@@ -106,9 +104,24 @@ echo.
 pause
 exit /b 0
 
+rem ---------- helpers ----------
 :copy_python
 if exist "runtime\python\python.exe" exit /b 0
 for %%I in ("%~1") do set "PYDIR=%%~dpI"
 echo      copying standalone Python from %PYDIR%
 robocopy "%PYDIR%." "runtime\python" /E /MT:8 /NFL /NDL /NJH /NJS /NP >nul
+exit /b 0
+
+:download
+set /a DL_TRY=0
+:dl_loop
+set /a DL_TRY+=1
+curl.exe -fL -C - --retry 3 --retry-delay 2 --connect-timeout 20 -o "%~2" "%~1" >nul 2>&1
+if not errorlevel 1 exit /b 0
+if %DL_TRY% GEQ 6 exit /b 1
+timeout /t 2 /nobreak >nul 2>&1
+goto :dl_loop
+
+:gunzip
+"%PY%" -c "import gzip,shutil,sys; shutil.copyfileobj(gzip.open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" "%~1" "%~2"
 exit /b 0

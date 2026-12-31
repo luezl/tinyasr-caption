@@ -44,7 +44,7 @@
 
 ## 部署方法（从零搭建）
 
-仓库只提交源码与脚本；`runtime/`（Python 运行时）和 `models/`（模型）体积较大，已被 `.gitignore` 忽略，需要按下面步骤在本地生成。准备条件：Windows 10/11 x64、约 700 MB 可用磁盘、能访问 GitHub 与 HuggingFace 的网络、[uv](https://docs.astral.sh/uv/)（以及 Windows 10 1803+ 自带的 `curl` 和 `tar`）。
+仓库只提交源码与脚本；`runtime/`（Python 运行时）和 `models/`（模型）体积较大，已被 `.gitignore` 忽略，需要按下面步骤在本地生成。准备条件：Windows 10/11 x64、约 700 MB 可用磁盘、能访问 GitHub 与 HuggingFace 的网络、[uv](https://docs.astral.sh/uv/)（以及 Windows 10 1803+ 自带的 `curl.exe`）。
 
 ### 一键部署（推荐）
 
