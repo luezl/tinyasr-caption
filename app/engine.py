@@ -10,7 +10,7 @@ import wave
 import numpy as np
 
 from . import asr, config
-from .translator import MtTranslator
+from .translator import create_translator
 
 _seg_ids = itertools.count(1)
 
@@ -200,6 +200,12 @@ class CaptionEngine:
             for m in self.models.values():
                 asr.free_model(m)
             self.models = {}
+            if self.translator is not None:
+                try:
+                    self.translator.close()
+                except Exception:
+                    pass
+                self.translator = None
 
     # ---------- models ----------
     def _ensure_model(self, lang):
@@ -210,7 +216,7 @@ class CaptionEngine:
 
     def _ensure_translator(self):
         if self.translator is None:
-            self.translator = MtTranslator(config.MT_JA_ZH, threads=config.cpu_threads())
+            self.translator = create_translator(threads=config.cpu_threads())
         return self.translator
 
     # ---------- translation worker ----------
