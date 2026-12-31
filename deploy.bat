@@ -1,0 +1,110 @@
+@echo off
+setlocal EnableExtensions
+cd /d "%~dp0"
+title tinyasr-caption deploy
+
+set "RAW_TINYASR=https://raw.githubusercontent.com/dkaraush/tinyasr/main/models"
+set "RAW_VENDOR=https://raw.githubusercontent.com/luezl/tinyasr-caption/main/vendor"
+set "MODELS=%~dp0models"
+set "PY=runtime\venv\Scripts\python.exe"
+
+echo ============================================
+echo   tinyasr-caption - one-click deploy
+echo   creates runtime\ and models\ in this folder
+echo ============================================
+echo.
+
+where uv >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] uv not found. Install it first: https://docs.astral.sh/uv/getting-started/installation/
+  echo         Then run this script again.
+  pause
+  exit /b 1
+)
+where tar >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] tar not found ^(built into Windows 10 1803+^).
+  pause
+  exit /b 1
+)
+
+rem ---------- 1. Python runtime ----------
+if exist "%PY%" goto :runtime_ok
+echo [1/4] preparing Python runtime in runtime\ ...
+if not exist "runtime\python\python.exe" (
+  uv python install 3.12
+  for /f "usebackq delims=" %%I in (`uv python find 3.12`) do set "PYEXE=%%I"
+  if not exist "runtime\python\python.exe" (
+    for %%I in ("%PYEXE%") do robocopy "%%~dpI." "runtime\python" /E /NFL /NDL /NJH /NJS /NP >nul
+  )
+)
+if not exist "runtime\python\python.exe" (
+  echo [ERROR] could not prepare standalone Python. Check: uv python install 3.12
+  pause
+  exit /b 1
+)
+uv venv runtime\venv --python runtime\python\python.exe
+uv pip install --python "%PY%" PySide6-Essentials ctranslate2 sentencepiece numpy soundcard
+if not exist "%PY%" (
+  echo [ERROR] failed to create the runtime venv.
+  pause
+  exit /b 1
+)
+:runtime_ok
+echo [1/4] Python runtime OK
+
+rem ---------- 2. ASR files ----------
+if not exist "%MODELS%" mkdir "%MODELS%"
+if exist "%MODELS%\tinyasr.dll" if exist "%MODELS%\ja.tzf" if exist "%MODELS%\zh.tzf" if exist "%MODELS%\silero_vad.onnx" goto :models_ok
+echo [2/4] downloading ASR files ^(tinyasr.dll + ja/zh/VAD models^) ...
+if not exist "%MODELS%\tinyasr.dll" (
+  curl.exe -fL --retry 3 -o "%MODELS%\tinyasr.dll" "%RAW_VENDOR%/tinyasr.dll"
+)
+for %%F in (ja.tzf zh.tzf silero_vad.onnx) do (
+  if not exist "%MODELS%\%%F" (
+    curl.exe -fL --retry 3 -o "%MODELS%\%%F.gz" "%RAW_TINYASR%/%%F.gz"
+    if exist "%MODELS%\%%F.gz" tar -xzf "%MODELS%\%%F.gz" -C "%MODELS%"
+    if exist "%MODELS%\%%F.gz" del /q "%MODELS%\%%F.gz"
+  )
+)
+if not exist "%MODELS%\ja.tzf" (
+  echo [ERROR] failed to download ASR models. Check the network and run this script again.
+  pause
+  exit /b 1
+)
+:models_ok
+echo [2/4] ASR files OK
+
+rem ---------- 3. translation model ----------
+if exist "%MODELS%\mt-ja-zh\model.bin" goto :mt_ok
+echo [3/4] downloading and converting opus-mt-ja-zh ^(may take a few minutes^) ...
+if not exist ".convert\Scripts\python.exe" (
+  uv venv .convert --python 3.12
+  uv pip install --python .convert\Scripts\python.exe torch transformers ctranslate2 sentencepiece huggingface_hub
+)
+if exist ".convert\Scripts\python.exe" (
+  .\.convert\Scripts\python.exe tools\convert_mt.py
+)
+if not exist "%MODELS%\mt-ja-zh\model.bin" (
+  echo [ERROR] failed to prepare the translation model. Check the network and run this script again.
+  pause
+  exit /b 1
+)
+:mt_ok
+echo [3/4] translation model OK
+
+rem ---------- 4. verify ----------
+echo [4/4] verifying runtime ...
+"%PY%" -c "import PySide6, ctranslate2, sentencepiece, numpy, soundcard; print('dependencies OK')"
+if errorlevel 1 (
+  echo [ERROR] runtime check failed. Delete runtime\venv and run this script again.
+  pause
+  exit /b 1
+)
+
+echo.
+echo Deploy finished. Double-click start_subtitles.bat to run.
+echo Quick test:  %PY% -m app.main --demo --seconds 20
+echo.
+pause
+exit /b 0

@@ -44,7 +44,19 @@
 
 ## 部署方法（从零搭建）
 
-仓库只提交源码与脚本；`runtime/`（Python 运行时）和 `models/`（模型）体积较大，已被 `.gitignore` 忽略，需要按下面步骤在本地生成。准备条件：Windows 10/11 x64、约 700 MB 可用磁盘、能访问 GitHub 与 HuggingFace 的网络；构建识别库需要 Rust 工具链（含 cargo），准备运行时与转换环境需要 [uv](https://docs.astral.sh/uv/)（或自备 Python 3.12）。
+仓库只提交源码与脚本；`runtime/`（Python 运行时）和 `models/`（模型）体积较大，已被 `.gitignore` 忽略，需要按下面步骤在本地生成。准备条件：Windows 10/11 x64、约 700 MB 可用磁盘、能访问 GitHub 与 HuggingFace 的网络、[uv](https://docs.astral.sh/uv/)（以及 Windows 10 1803+ 自带的 `curl` 和 `tar`）。
+
+### 一键部署（推荐）
+
+```bat
+git clone git@github.com:luezl/tinyasr-caption.git
+cd tinyasr-caption
+deploy.bat
+```
+
+`deploy.bat` 会自动完成下面「手动部署」的 2~5 步：准备 `runtime/`（独立 Python 3.12 + PySide6/ctranslate2/sentencepiece/numpy/soundcard）；下载 `models/` 下的识别文件（`tinyasr.dll` 取自本仓库 `vendor/` 的预编译版，`ja.tzf`、`zh.tzf`、`silero_vad.onnx` 取自 dkaraush/tinyasr 仓库并解压）；创建临时转换环境把 `shun89/opus-mt-ja-zh` 转成 `models/mt-ja-zh/`；最后校验依赖。每一步都会检测产物是否已存在，可重复运行、断点续装。全程无需 Rust 工具链。
+
+### 手动部署（分步）
 
 ### 1. 获取代码
 
@@ -67,23 +79,30 @@ uv pip install --python runtime\venv\Scripts\python.exe PySide6-Essentials ctran
 
 ### 3. 准备语音识别文件 `models/`
 
-需要 Rust（edition 2024，建议 1.85+）：
+`models\tinyasr.dll` 直接用仓库自带的预编译版（`vendor\tinyasr.dll`，由 tinyasr 的 `cargo build --release --features c-api` 构建，Apache-2.0）：
 
 ```bat
-mkdir .build
-git clone https://github.com/dkaraush/tinyasr .build\tinyasr
-cd .build\tinyasr
-cargo build --release --features c-api
-cd ..\..
 mkdir models
-copy .build\tinyasr\target\release\tinyasr.dll models\tinyasr.dll
+copy vendor\tinyasr.dll models\tinyasr.dll
 ```
 
-再准备三个模型文件放到 `models/` 下（来自 tinyasr 仓库 / 其模型发布页）：
+三个模型文件从 dkaraush/tinyasr 仓库的 `models/` 目录下载（是 `.gz` 压缩包，解压即得）：
+
+```bat
+curl.exe -fL -o models\ja.tzf.gz https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/ja.tzf.gz
+curl.exe -fL -o models\zh.tzf.gz https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/zh.tzf.gz
+curl.exe -fL -o models\silero_vad.onnx.gz https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/silero_vad.onnx.gz
+tar -xzf models\ja.tzf.gz -C models
+tar -xzf models\zh.tzf.gz -C models
+tar -xzf models\silero_vad.onnx.gz -C models
+del models\*.gz
+```
 
 - `ja.tzf`：日语识别模型
 - `zh.tzf`：简体中文识别模型（用于「我方声音」）
 - `silero_vad.onnx`：Silero VAD
+
+（想自己编译 `tinyasr.dll` 也可以：需要 Rust edition 2024，`git clone https://github.com/dkaraush/tinyasr && cargo build --release --features c-api`，产物在 `target\release\tinyasr.dll`。）
 
 ### 4. 转换翻译模型 `models/mt-ja-zh/`
 
@@ -121,6 +140,8 @@ models/              模型文件
 runtime/             自带运行时（Python 3.12 + PySide6/ctranslate2/sentencepiece/numpy/soundcard）
 assets/demo_ja.wav   演示音频
 tools/convert_mt.py  把 opus-mt-ja-zh 转换成 CTranslate2 int8 的部署脚本
+vendor/              预编译的 tinyasr.dll 及其 Apache-2.0 许可证（供一键部署下载）
+deploy.bat           一键部署脚本（准备 runtime/ 与 models/）
 启动同传字幕.bat     双击启动（start_subtitles.bat 为同内容的英文文件名备份）
 ```
 
@@ -149,7 +170,7 @@ runtime\venv\Scripts\python.exe -m app.main --auto              :: 启动后自�
 ## 许可证
 
 - **本项目代码**：MIT License。可自由使用、修改与分发，请保留版权与许可声明。
-- **tinyasr**（`models/tinyasr.dll`、`ja.tzf`、`zh.tzf`、`silero_vad.onnx` 及流式 C API）：[dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)，Apache License 2.0。
+- **tinyasr**（`vendor/tinyasr.dll`、`models/ja.tzf`、`models/zh.tzf`、`models/silero_vad.onnx` 及流式 C API）：[dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)，Apache License 2.0；许可证全文见 `vendor/tinyasr-LICENSE.txt`。
 - **日→中翻译模型**（`models/mt-ja-zh`）：基于 [shun89/opus-mt-ja-zh](https://huggingface.co/shun89/opus-mt-ja-zh)（Apache License 2.0），经 CTranslate2 转换并做 int8 量化。
 - **第三方运行库**（随 `runtime/venv` 分发）：PySide6（LGPLv3）、CTranslate2（MIT）、SentencePiece（Apache-2.0）、NumPy（BSD-3-Clause）、soundcard（BSD-3-Clause），各自许可证见对应包内。
 - 仓库通过 `.gitignore` 忽略体积较大的 `runtime/` 与 `models/`，获取与生成方式见上文。
