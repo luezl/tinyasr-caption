@@ -10,7 +10,7 @@ import wave
 import numpy as np
 
 from . import asr, config
-from .translator import create_translator
+from .translator import _log, create_translator
 
 _seg_ids = itertools.count(1)
 
@@ -140,7 +140,8 @@ class CaptionEngine:
     # ---------- lifecycle ----------
     def start(self, remote_lang, self_lang, remote_source, self_source):
         self.stop()
-        self.stop_event.clear()
+        stop_event = threading.Event()
+        self.stop_event = stop_event
         remote = StreamView("remote", "对方", remote_lang)
         own = StreamView("self", "我方", self_lang)
         self.views = {"remote": remote, "self": own}
@@ -162,7 +163,7 @@ class CaptionEngine:
             jobs.append((own, self_lang, self_source))
         self.running = True
         for view, lang, source in jobs:
-            t = threading.Thread(target=self._stream_main, args=(view, lang, source), name="asr-" + view.key, daemon=True)
+            t = threading.Thread(target=self._stream_main, args=(view, lang, source, stop_event), name="asr-" + view.key, daemon=True)
             t.start()
             self.threads.append(t)
 
@@ -173,6 +174,8 @@ class CaptionEngine:
         self.stop_event.set()
         for t in self.threads:
             t.join(timeout=4.0)
+            if t.is_alive():
+                _log("stream thread %s did not exit within 4s" % t.name)
         self.threads = []
         for view in self.views.values():
             with view.lock:
@@ -277,24 +280,29 @@ class CaptionEngine:
         self.mt_queue.put(("warmup", None, None, "ja", 1))
 
     # ---------- ASR stream ----------
-    def _stream_main(self, view, lang, source):
+    def _stream_main(self, view, lang, source, stop_event=None):
+        stop_event = stop_event or self.stop_event
         session = None
         try:
+            _log("stream %s: loading ASR model (%s)" % (view.key, lang))
             model = self._ensure_model(lang)
+            _log("stream %s: model loaded, creating session" % view.key)
             session = asr.session_new(model, lang, beam=4, low_cpu=1)
+            _log("stream %s: session ready, status=running" % view.key)
             with view.lock:
                 view.status = "running"
                 view.error = ""
                 view.last_activity = 0.0
                 view.touch()
             if self.demo_wav is not None:
-                self._run_wav(view, session, model, self.demo_wav)
+                self._run_wav(view, session, model, self.demo_wav, stop_event)
             else:
-                self._run_live(view, session, model, source)
+                self._run_live(view, session, model, source, stop_event)
             raw = asr.session_finish(session)
             self._handle_events(view, lang, raw)
             self._finalize(view, lang)
         except Exception as exc:
+            _log("stream %s failed: %r" % (view.key, exc))
             with view.lock:
                 view.status = "error"
                 view.error = str(exc)
@@ -307,21 +315,21 @@ class CaptionEngine:
                     view.status = "stopped"
                 view.touch()
 
-    def _run_wav(self, view, session, model, path):
+    def _run_wav(self, view, session, model, path, stop_event):
         pcm = _load_wav(path)
         ms = asr.chunk_ms(model)
         chunk = int(config.SR * ms / 1000)
         t_next = time.monotonic()
         for i in range(0, len(pcm), chunk):
-            if self.stop_event.is_set():
+            if stop_event.is_set():
                 break
             self._push(view, session, pcm[i:i + chunk])
             t_next += ms / 1000.0
             delay = t_next - time.monotonic()
             if delay > 0:
-                self.stop_event.wait(delay)
+                stop_event.wait(delay)
 
-    def _run_live(self, view, session, model, source):
+    def _run_live(self, view, session, model, source, stop_event):
         import soundcard as sc
 
         if source["kind"] == "system":
@@ -334,7 +342,7 @@ class CaptionEngine:
         frames = int(config.SR * ms / 1000)
         channels = min(2, max(1, int(getattr(dev, "channels", 1) or 1)))
         with dev.recorder(samplerate=config.SR, channels=channels, blocksize=frames) as rec:
-            while not self.stop_event.is_set():
+            while not stop_event.is_set():
                 data = rec.record(numframes=frames)
                 if data is None or len(data) == 0:
                     continue
