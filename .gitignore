@@ -2,8 +2,10 @@
 runtime/
 models/
 
-# 开发期临时文件
+# 开发期临时文件 / 模型转换环境
 .bench/
+.convert/
+.build/
 __pycache__/
 *.pyc
 *.pyo

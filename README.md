@@ -5,7 +5,7 @@
 - 语音识别：tinyasr（Rust，INT4 量化模型，~43 MB）
 - 翻译：opus-mt-ja-zh（Marian 76M，CTranslate2 int8 量化，~80 MB），日→中直译，不转英语
 - 界面：PySide6 半透明圆角字幕浮窗 + 深色控制台
-- 全部在本机 CPU 上运行，不需要联网、不需要显卡
+- 全部在本地 CPU 上运行，不需要联网、不需要显卡
 
 ## 快速开始
 
@@ -30,17 +30,78 @@
 | 控制台「显示/隐藏字幕」 | 临时隐藏或恢复浮窗 |
 | 控制台「字幕记录」 | 双语历史记录，可滚动查看，可一键「复制全部」 |
 
-## 性能实测（本机：12 核 CPU，纯 CPU 推理）
+## 性能参考（普通 x86_64 台式机 CPU，无 GPU；不同配置会有差异）
 
 | 项目 | 结果 |
 | --- | --- |
-| 日语语音识别 | 25 秒音频约 11 秒解完（约 2.3 倍实时，RTF≈0.43，3~4 线程） |
+| 日语语音识别 | 约 2 倍实时（RTF≈0.43，3~4 线程） |
 | 日→中翻译 | 每句 30~70 ms（4 线程，beam=1~2） |
 | 内存占用 | 运行时约 380 MB |
 | 模型体积 | 识别 43 MB + 翻译 80 MB |
 | 字幕延迟 | 对方说完停顿约 1.2 秒后判定断句，整段翻译约 0.1~0.3 秒后日文+中文整段一起显示 |
 
 低配机器：程序会自动把识别线程数降到 2（8 核以下），CPU 占用约 1~1.5 核，没有 GPU 也能跑。
+
+## 部署方法（从零搭建）
+
+仓库只提交源码与脚本；`runtime/`（Python 运行时）和 `models/`（模型）体积较大，已被 `.gitignore` 忽略，需要按下面步骤在本地生成。准备条件：Windows 10/11 x64、约 700 MB 可用磁盘、能访问 GitHub 与 HuggingFace 的网络；构建识别库需要 Rust 工具链（含 cargo），准备运行时与转换环境需要 [uv](https://docs.astral.sh/uv/)（或自备 Python 3.12）。
+
+### 1. 获取代码
+
+```bat
+git clone git@github.com:luezl/tinyasr-caption.git
+cd tinyasr-caption
+```
+
+### 2. 准备运行时 `runtime/`
+
+```bat
+uv python install 3.12
+mkdir runtime
+xcopy /E /I "%APPDATA%\uv\python\cpython-3.12-windows-x86_64-none" runtime\python
+uv venv runtime\venv --python runtime\python\python.exe
+uv pip install --python runtime\venv\Scripts\python.exe PySide6-Essentials ctranslate2 sentencepiece numpy soundcard
+```
+
+`runtime\python` 是一份独立解释器，运行时不依赖系统里的 Python（目录名以 `uv python list` 显示的实际路径为准；也可以直接 `uv venv runtime\venv --python 3.12` 后安装同样的包）。
+
+### 3. 准备语音识别文件 `models/`
+
+需要 Rust（edition 2024，建议 1.85+）：
+
+```bat
+mkdir .build
+git clone https://github.com/dkaraush/tinyasr .build\tinyasr
+cd .build\tinyasr
+cargo build --release --features c-api
+cd ..\..
+mkdir models
+copy .build\tinyasr\target\release\tinyasr.dll models\tinyasr.dll
+```
+
+再准备三个模型文件放到 `models/` 下（来自 tinyasr 仓库 / 其模型发布页）：
+
+- `ja.tzf`：日语识别模型
+- `zh.tzf`：简体中文识别模型（用于「我方声音」）
+- `silero_vad.onnx`：Silero VAD
+
+### 4. 转换翻译模型 `models/mt-ja-zh/`
+
+```bat
+uv venv .convert --python 3.12
+uv pip install --python .convert\Scripts\python.exe torch transformers ctranslate2 sentencepiece huggingface_hub
+.\.convert\Scripts\python.exe tools\convert_mt.py
+```
+
+脚本会下载 `shun89/opus-mt-ja-zh` 并转换成 CTranslate2 int8 模型，生成 `models\mt-ja-zh\`（`config.json`、`model.bin`、`shared_vocabulary.json`、`source.spm`、`target.spm`）。转换时保留了该模型的 `<pad>` 词表行（官方转换器会丢掉它导致乱码），请直接使用仓库里的脚本，不要用 CTranslate2 自带的默认转换命令。完成后可删除 `.convert\` 与 `.build\`。
+
+### 5. 验证并启动
+
+```bat
+runtime\venv\Scripts\python.exe -m app.main --demo --seconds 20
+```
+
+用自带的示例日语音频跑约 20 秒，看到字幕浮窗整段显示日文+中文即部署成功；之后双击 `启动同传字幕.bat` 正常使用。
 
 ## 目录结构
 
@@ -59,6 +120,7 @@ models/              模型文件
   mt-ja-zh/          翻译模型（CTranslate2 int8）
 runtime/             自带运行时（Python 3.12 + PySide6/ctranslate2/sentencepiece/numpy/soundcard）
 assets/demo_ja.wav   演示音频
+tools/convert_mt.py  把 opus-mt-ja-zh 转换成 CTranslate2 int8 的部署脚本
 启动同传字幕.bat     双击启动（start_subtitles.bat 为同内容的英文文件名备份）
 ```
 
