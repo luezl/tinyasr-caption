@@ -31,13 +31,10 @@ if errorlevel 1 (
 rem ---------- 1. Python runtime ----------
 if exist "%PY%" goto :runtime_ok
 echo [1/4] preparing Python runtime in runtime\ ...
-if not exist "runtime\python\python.exe" (
-  uv python install 3.12
-  for /f "usebackq delims=" %%I in (`uv python find 3.12`) do set "PYEXE=%%I"
-  if not exist "runtime\python\python.exe" (
-    for %%I in ("%PYEXE%") do robocopy "%%~dpI." "runtime\python" /E /NFL /NDL /NJH /NJS /NP >nul
-  )
-)
+if exist "runtime\python\python.exe" goto :pydir_ok
+uv python install 3.12
+for /f "usebackq delims=" %%I in (`uv python find 3.12`) do call :copy_python "%%I"
+:pydir_ok
 if not exist "runtime\python\python.exe" (
   echo [ERROR] could not prepare standalone Python. Check: uv python install 3.12
   pause
@@ -107,4 +104,11 @@ echo Deploy finished. Double-click start_subtitles.bat to run.
 echo Quick test:  %PY% -m app.main --demo --seconds 20
 echo.
 pause
+exit /b 0
+
+:copy_python
+if exist "runtime\python\python.exe" exit /b 0
+for %%I in ("%~1") do set "PYDIR=%%~dpI"
+echo      copying standalone Python from %PYDIR%
+robocopy "%PYDIR%." "runtime\python" /E /MT:8 /NFL /NDL /NJH /NJS /NP >nul
 exit /b 0
